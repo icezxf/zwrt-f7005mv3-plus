@@ -69,6 +69,11 @@ jobs:
             cp -a "$p" "ZWRT/package/$name"
             rm -rf "ZWRT/package/$name/.git"
           done
+          # Replace the old feed OAF (2026-04-20) with the current upstream master
+          # (2026-12-02) which targets newer kernels; remove the feed copy first.
+          rm -rf ZWRT/feeds/packages/net/open-app-filter
+          git clone --depth 1 https://github.com/destan19/OpenAppFilter.git ZWRT/package/open-app-filter-master
+          rm -rf ZWRT/package/open-app-filter-master/.git
 
       - name: Update and install feeds
         working-directory: ZWRT
@@ -85,7 +90,7 @@ jobs:
           echo "CONFIG_GOLANG_EXTERNAL_BOOTSTRAP_ROOT=\"$GOROOT\"" >> .config
           make defconfig 2>&1 | tee defconfig.log
           echo "=== Key symbols ==="
-          grep -E '^CONFIG_(TARGET_zte_zx279133_DEVICE|DEVEL|CCACHE|BPF_TOOLCHAIN_HOST|TARGET_ROOTFS_INITRAMFS|GOLANG_|PACKAGE_(openlist|luci-app-openlist|luci-app-wol|easytier|luci-app-easytier|mcfast|luci-app-prism|luci-app-flowproxy|luci-app-zte-audit|zte-audit))' .config | sort
+          grep -E '^CONFIG_(TARGET_zte_zx279133_DEVICE|DEVEL|CCACHE|BPF_TOOLCHAIN_HOST|TARGET_ROOTFS_INITRAMFS|GOLANG_|PACKAGE_(openlist|luci-app-openlist|luci-app-wol|easytier|luci-app-easytier|mcfast|luci-app-prism|luci-app-flowproxy|luci-app-zte-audit|zte-audit|kmod-oaf|appfilter|luci-app-oaf))' .config | sort
 
       - name: Configure ccache
         run: |
@@ -112,7 +117,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Collect images
+      - name: Collect images and build release notes
         if: success()
         working-directory: ZWRT
         run: |
@@ -122,6 +127,11 @@ jobs:
             -not -path '*/packages/*' -exec cp -v {} ../out/ \;
           cp .config ../out/config.full
           cp build.log ../out/build.log
+          MAN=$(find bin/targets -type f -name '*.manifest' ! -path '*/packages/*' | head -1)
+          python3 "$GITHUB_WORKSPACE/scripts/release-notes.py" \
+            --manifest "$MAN" \
+            --upstream "$UPSTREAM@${{ env.UPSTREAM_COMMIT }}" \
+            --out ../out/RELEASE_NOTES.md
           (cd ../out && sha256sum * > SHA256SUMS.txt)
           ls -lh ../out
 
@@ -139,6 +149,6 @@ jobs:
           TAG="zwrt-f7005mv3-plus-${{ env.UPSTREAM_COMMIT }}-$(date -u +%Y%m%d)"
           gh release create "$TAG" out/* \
             --title "ZWRT F7005MV3 Plus ($UPSTREAM_COMMIT)" \
-            --notes "基于 $UPSTREAM@${{ env.UPSTREAM_COMMIT }}，含完整自定义 .config 与 packages/ 注入包。"
+            --notes-file out/RELEASE_NOTES.md
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
