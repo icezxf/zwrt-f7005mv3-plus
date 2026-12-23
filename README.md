@@ -18,6 +18,7 @@ GitHub Actions → **Build ZWRT F7005MV3 Plus** → Run workflow：
 - `upstream_ref`：默认 `next`，跟随上游最新
 - `upstream_sha`：可选，锁定某个上游提交
 - `easytier_ref`：默认 `main`
+- `runner`：默认 `ubuntu-24.04-arm`（GitHub 原生 ARM64 runner，不用 x86 交叉编译；也可填自己的自托管 ARM runner 标签或 `ubuntu-22.04`）
 
 本地构建：
 ```bash
@@ -37,4 +38,4 @@ CONFIG_DIR="$PWD/config" bash scripts/build.sh
 ## 提醒
 
 - 刷机前请阅读上游 [`docs/README.md`](https://github.com/fxfall/ZWRT/blob/next/docs/README.md) 的分区红线，并做好原厂全分区备份。
-- EasyTier 使用官方预编译 aarch64 二进制（不编译 Rust），需确认 musl 兼容性；本仓库未做实机验证。
+- 只有 EasyTier 在构建时下载官方预编译 aarch64 二进制（不编译 Rust），其余包都由上游 feeds 现成源码编译；EasyTier 的 musl 兼容性和实机运行未验证。
