@@ -11,6 +11,8 @@ KEY_PACKAGES = [
     "luci-app-zte-audit", "zte-audit",
     # ZTE NPU Hardware SQM
     "luci-app-zte-sqm", "sqm-npu-policy", "npu-qos",
+    # Firmware update
+    "fwupdate", "luci-app-fwupdate",
     # Extra
     "openlist", "luci-app-openlist", "luci-app-wol", "luci-i18n-wol-zh-cn",
     "easytier", "luci-app-easytier",
