@@ -15,6 +15,11 @@ on:
         description: 'Runner label (default ubuntu-24.04-arm native ARM64)'
         required: false
         default: 'ubuntu-24.04-arm'
+      oaf_verbose:
+        description: 'Rebuild OAF alone with V=s once kernel is ready (diagnostic)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -75,9 +80,6 @@ jobs:
             cp -a "$p" "ZWRT/package/$name"
             rm -rf "ZWRT/package/$name/.git"
           done
-          # Replace the old feed OAF (2026-04-20, fails on Linux 7.3) with
-          # the current destan19/OpenAppFilter master, and relax strict kernel
-          # warnings that Linux 7.3 treats as errors.
           rm -rf ZWRT/feeds/packages/net/open-app-filter
           rm -rf ZWRT/package/feeds/packages/open-app-filter
           git clone --depth 1 https://github.com/destan19/OpenAppFilter.git ZWRT/package/open-app-filter-master
@@ -94,7 +96,6 @@ jobs:
         run: |
           cp .config ZWRT/.config
           cd ZWRT
-          # ARM64 cannot build the legacy Go 1.4 bootstrap; use Go 1.27.4 from setup-go.
           GOROOT="$(go env GOROOT)"
           echo "CONFIG_GOLANG_EXTERNAL_BOOTSTRAP_ROOT=\"$GOROOT\"" >> .config
           make defconfig 2>&1 | tee defconfig.log
@@ -107,17 +108,38 @@ jobs:
           ccache -M 3G
           echo "CCACHE_DIR=$GITHUB_WORKSPACE/.ccache" >> "$GITHUB_ENV"
 
-      - name: Build firmware
+      - name: Build kernel/toolchain first (for OAF verbose mode)
+        if: ${{ inputs.oaf_verbose }}
+        working-directory: ZWRT
+        run: |
+          make -j"$(nproc)" target/compile 2>&1 | tee target-compile.log
+
+      - name: Verbose OAF compile check
+        if: ${{ inputs.oaf_verbose }}
+        working-directory: ZWRT
+        run: |
+          make package/open-app-filter-master/oaf/compile V=s 2>&1 | tee oaf-verbose.log || true
+
+      - name: Upload OAF verbose log
+        if: ${{ inputs.oaf_verbose }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: oaf-verbose-${{ github.run_number }}
+          path: ZWRT/oaf-verbose.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Build firmware (skip when oaf_verbose only)
+        if: ${{ !inputs.oaf_verbose }}
         working-directory: ZWRT
         run: |
           set -o pipefail
           ccache -z || true
-          # Keep full verbose log on OAF so any kernel compile error is visible.
           make -j"$(nproc)" 2>&1 | tee build.log
           ccache -s || true
 
       - name: Upload build log on failure
-        if: failure()
+        if: ${{ failure() && !inputs.oaf_verbose }}
         uses: actions/upload-artifact@v4
         with:
           name: build-log-${{ github.run_number }}
@@ -128,7 +150,7 @@ jobs:
           retention-days: 7
 
       - name: Collect images and build release notes
-        if: success()
+        if: ${{ success() && !inputs.oaf_verbose }}
         working-directory: ZWRT
         run: |
           mkdir -p ../out
@@ -146,7 +168,7 @@ jobs:
           ls -lh ../out
 
       - name: Upload artifacts
-        if: success()
+        if: ${{ success() && !inputs.oaf_verbose }}
         uses: actions/upload-artifact@v4
         with:
           name: zwrt-f7005mv3-plus-${{ env.UPSTREAM_COMMIT }}
@@ -154,7 +176,7 @@ jobs:
           retention-days: 30
 
       - name: Publish release
-        if: ${{ success() && github.event_name == 'workflow_dispatch' }}
+        if: ${{ success() && !inputs.oaf_verbose && github.event_name == 'workflow_dispatch' }}
         run: |
           TAG="zwrt-f7005mv3-plus-${{ env.UPSTREAM_COMMIT }}-$(date -u +%Y%m%d)"
           gh release create "$TAG" out/* \
