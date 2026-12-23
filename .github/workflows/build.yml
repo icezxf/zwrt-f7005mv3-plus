@@ -85,7 +85,7 @@ jobs:
           echo "CONFIG_GOLANG_EXTERNAL_BOOTSTRAP_ROOT=\"$GOROOT\"" >> .config
           make defconfig 2>&1 | tee defconfig.log
           echo "=== Key symbols ==="
-          grep -E '^CONFIG_(TARGET_zte_zx279133_DEVICE|DEVEL|CCACHE|BPF_TOOLCHAIN_HOST|TARGET_ROOTFS_INITRAMFS|GOLANG_|PACKAGE_(openlist|luci-app-openlist|luci-app-wol|easytier|luci-app-easytier|mcfast|luci-app-prism|luci-app-flowproxy|luci-app-zte-audit|zte-audit|kmod-oaf|appfilter|luci-app-appfilter))' .config | sort
+          grep -E '^CONFIG_(TARGET_zte_zx279133_DEVICE|DEVEL|CCACHE|BPF_TOOLCHAIN_HOST|TARGET_ROOTFS_INITRAMFS|GOLANG_|PACKAGE_(openlist|luci-app-openlist|luci-app-wol|easytier|luci-app-easytier|mcfast|luci-app-prism|luci-app-flowproxy|luci-app-zte-audit|zte-audit))' .config | sort
 
       - name: Configure ccache
         run: |
@@ -101,7 +101,19 @@ jobs:
           make -j"$(nproc)" 2>&1 | tee build.log
           ccache -s || true
 
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-${{ github.run_number }}
+          path: |
+            ZWRT/build.log
+            ZWRT/defconfig.log
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Collect images
+        if: success()
         working-directory: ZWRT
         run: |
           mkdir -p ../out
@@ -114,6 +126,7 @@ jobs:
           ls -lh ../out
 
       - name: Upload artifacts
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: zwrt-f7005mv3-plus-${{ env.UPSTREAM_COMMIT }}
@@ -121,7 +134,7 @@ jobs:
           retention-days: 30
 
       - name: Publish release
-        if: ${{ github.event_name == 'workflow_dispatch' }}
+        if: ${{ success() && github.event_name == 'workflow_dispatch' }}
         run: |
           TAG="zwrt-f7005mv3-plus-${{ env.UPSTREAM_COMMIT }}-$(date -u +%Y%m%d)"
           gh release create "$TAG" out/* \
