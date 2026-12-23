@@ -11,12 +11,8 @@ on:
         description: 'Pin to an exact upstream commit SHA (optional)'
         required: false
         default: ''
-      easytier_ref:
-        description: 'EasyTier/luci-app-easytier branch or tag'
-        required: false
-        default: 'main'
       runner:
-        description: 'Runner label (default ubuntu-24.04-arm native ARM64; ubuntu-22.04 also supported)'
+        description: 'Runner label (default ubuntu-24.04-arm native ARM64)'
         required: false
         default: 'ubuntu-24.04-arm'
 
@@ -31,7 +27,6 @@ jobs:
       UPSTREAM: fxfall/ZWRT
       UPSTREAM_REF: ${{ inputs.upstream_ref || 'next' }}
       UPSTREAM_SHA: ${{ inputs.upstream_sha }}
-      EASYTIER_REF: ${{ inputs.easytier_ref || 'main' }}
       DEVICE: zte_f7005mv3
 
     steps:
@@ -62,12 +57,24 @@ jobs:
           echo "UPSTREAM_COMMIT=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
           git log -1 --format='%h %ad %s' --date=iso
 
-      - name: Inject EasyTier package
+      - name: Inject custom packages
         run: |
-          git clone --depth 1 --branch "$EASYTIER_REF" \
-            https://github.com/EasyTier/luci-app-easytier.git ZWRT/package/easytier-upstream
-          rm -rf ZWRT/package/easytier-upstream/.git
-          echo "EASYTIER_COMMIT=$(git -C ZWRT/package/easytier-upstream rev-parse --short HEAD 2>/dev/null || echo injected)" >> "$GITHUB_ENV"
+          # Add any extra package repo here, e.g.:
+          # git clone --depth 1 https://github.com/EasyTier/luci-app-easytier.git ZWRT/package/easytier-upstream
+          # git clone --depth 1 https://github.com/xxx/yyy.git ZWRT/package/yyy
+          find packages -mindepth 1 -maxdepth 1 -type d -print0 | while IFS= read -r -d '' p; do
+            name="$(basename "$p")"
+            cp -a "$p" "ZWRT/package/$name"
+            rm -rf "ZWRT/package/$name/.git"
+          done
+
+      - name: Use .config
+        run: |
+          cp .config ZWRT/.config
+          cd ZWRT
+          make defconfig 2>&1 | tee defconfig.log
+          echo "=== Key symbols ==="
+          grep -E '^CONFIG_(TARGET_zte_zx279133_DEVICE|DEVEL|CCACHE|BPF_TOOLCHAIN_HOST|TARGET_ROOTFS_INITRAMFS|PACKAGE_(openlist|luci-app-openlist|luci-app-wol|easytier|luci-app-easytier|mcfast|luci-app-prism|luci-app-flowproxy|luci-app-zte-audit|zte-audit))' .config | sort
 
       - name: Configure ccache
         run: |
@@ -75,10 +82,25 @@ jobs:
           ccache -M 3G
           echo "CCACHE_DIR=$GITHUB_WORKSPACE/.ccache" >> "$GITHUB_ENV"
 
-      - name: Build
-        env:
-          CONFIG_DIR: ${{ github.workspace }}/config
-        run: bash scripts/build.sh
+      - name: Build firmware
+        working-directory: ZWRT
+        run: |
+          set -o pipefail
+          ccache -z || true
+          make -j"$(nproc)" 2>&1 | tee build.log
+          ccache -s || true
+
+      - name: Collect images
+        working-directory: ZWRT
+        run: |
+          mkdir -p ../out
+          find bin/targets -type f -print | sort
+          find bin/targets -type f \( -name '*sysupgrade*' -o -name '*.itb' -o -name '*.manifest' -o -name 'profiles.json' \) \
+            -not -path '*/packages/*' -exec cp -v {} ../out/ \;
+          cp .config ../out/config.full
+          cp build.log ../out/build.log
+          (cd ../out && sha256sum * > SHA256SUMS.txt)
+          ls -lh ../out
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
@@ -93,6 +115,6 @@ jobs:
           TAG="zwrt-f7005mv3-plus-${{ env.UPSTREAM_COMMIT }}-$(date -u +%Y%m%d)"
           gh release create "$TAG" out/* \
             --title "ZWRT F7005MV3 Plus ($UPSTREAM_COMMIT)" \
-            --notes "基于 $UPSTREAM@${{ env.UPSTREAM_COMMIT }}，含 NARIO520 full 13 包 + OpenList + WOL + EasyTier。"
+            --notes "基于 $UPSTREAM@${{ env.UPSTREAM_COMMIT }}，含完整自定义 .config 与 packages/ 注入包。"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
