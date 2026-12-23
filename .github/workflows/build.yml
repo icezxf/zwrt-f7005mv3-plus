@@ -85,11 +85,11 @@ jobs:
           git clone --depth 1 https://github.com/destan19/OpenAppFilter.git ZWRT/package/open-app-filter-master
           rm -rf ZWRT/package/open-app-filter-master/.git
           python3 - <<'PY'
-          # Linux 7.3 no longer pulls in strncpy indirectly; OAF master misses <string.h>.
+          # Linux 7.3 no longer pulls in strncpy indirectly; OAF master misses <linux/string.h>.
           p = "ZWRT/package/open-app-filter-master/oaf/src/fwx_main.c"
           s = open(p, encoding="utf-8").read()
-          if "#include <string.h>" not in s:
-              s = "#include <string.h>\n" + s
+          if "#include <linux/string.h>" not in s:
+              s = "#include <linux/string.h>\n" + s
           open(p, "w", encoding="utf-8").write(s)
           # Relax strict kernel warnings that Linux 7.3 treats as errors.
           p = "ZWRT/package/open-app-filter-master/oaf/Makefile"
@@ -98,7 +98,7 @@ jobs:
               s = s.replace("KCFLAGS := ", "KCFLAGS := -Wno-error ")
           open(p, "w", encoding="utf-8").write(s)
           PY
-          grep -n 'include <string.h>' ZWRT/package/open-app-filter-master/oaf/src/fwx_main.c
+          grep -n 'include <linux/string.h>' ZWRT/package/open-app-filter-master/oaf/src/fwx_main.c
           grep -n 'KCFLAGS' ZWRT/package/open-app-filter-master/oaf/Makefile
 
       - name: Use .config
