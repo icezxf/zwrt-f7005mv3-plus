@@ -15,11 +15,6 @@ on:
         description: 'Runner label (default ubuntu-24.04-arm native ARM64)'
         required: false
         default: 'ubuntu-24.04-arm'
-      oaf_verbose:
-        description: 'Rebuild OAF alone with V=s once kernel is ready (diagnostic)'
-        required: false
-        default: false
-        type: boolean
 
 permissions:
   contents: write
@@ -80,27 +75,6 @@ jobs:
             cp -a "$p" "ZWRT/package/$name"
             rm -rf "ZWRT/package/$name/.git"
           done
-          rm -rf ZWRT/feeds/packages/net/open-app-filter
-          rm -rf ZWRT/package/feeds/packages/open-app-filter
-          git clone --depth 1 https://github.com/destan19/OpenAppFilter.git ZWRT/package/open-app-filter-master
-          rm -rf ZWRT/package/open-app-filter-master/.git
-          python3 - <<'PY'
-          import glob
-          # Linux 7.3 no longer pulls in strncpy indirectly; OAF master misses <linux/string.h> in several .c files.
-          for p in glob.glob("ZWRT/package/open-app-filter-master/oaf/src/*.c"):
-              s = open(p, encoding="utf-8").read()
-              if "#include <linux/string.h>" not in s:
-                  s = "#include <linux/string.h>\n" + s
-              open(p, "w", encoding="utf-8").write(s)
-          # Relax strict kernel warnings that Linux 7.3 treats as errors.
-          p = "ZWRT/package/open-app-filter-master/oaf/Makefile"
-          s = open(p, encoding="utf-8").read()
-          if "-Wno-error " not in s:
-              s = s.replace("KCFLAGS := ", "KCFLAGS := -Wno-error ")
-          open(p, "w", encoding="utf-8").write(s)
-          PY
-          grep -n 'include <linux/string.h>' ZWRT/package/open-app-filter-master/oaf/src/fwx_main.c
-          grep -n 'KCFLAGS' ZWRT/package/open-app-filter-master/oaf/Makefile
 
       - name: Use .config
         run: |
@@ -110,7 +84,7 @@ jobs:
           echo "CONFIG_GOLANG_EXTERNAL_BOOTSTRAP_ROOT=\"$GOROOT\"" >> .config
           make defconfig 2>&1 | tee defconfig.log
           echo "=== Key symbols ==="
-          grep -E '^CONFIG_(TARGET_zte_zx279133_DEVICE|DEVEL|CCACHE|BPF_TOOLCHAIN_HOST|TARGET_ROOTFS_INITRAMFS|GOLANG_|PACKAGE_(openlist|luci-app-openlist|luci-app-wol|easytier|luci-app-easytier|mcfast|luci-app-prism|luci-app-flowproxy|luci-app-zte-audit|zte-audit|kmod-oaf|appfilter|luci-app-oaf))' .config | sort
+          grep -E '^CONFIG_(TARGET_zte_zx279133_DEVICE|DEVEL|CCACHE|BPF_TOOLCHAIN_HOST|TARGET_ROOTFS_INITRAMFS|GOLANG_|PACKAGE_(openlist|luci-app-openlist|luci-app-wol|easytier|luci-app-easytier|mcfast|luci-app-prism|luci-app-flowproxy|luci-app-zte-sqm|sqm-npu-policy|luci-app-zte-audit|zte-audit))' .config | sort
 
       - name: Configure ccache
         run: |
@@ -118,31 +92,7 @@ jobs:
           ccache -M 3G
           echo "CCACHE_DIR=$GITHUB_WORKSPACE/.ccache" >> "$GITHUB_ENV"
 
-      - name: Build kernel/toolchain first (diagnostic only)
-        if: ${{ inputs.oaf_verbose }}
-        working-directory: ZWRT
-        run: |
-          make -j"$(nproc)" tools/compile toolchain/compile target/compile 2>&1 | tee deps-compile.log
-
-      - name: Verbose OAF compile check
-        if: ${{ inputs.oaf_verbose }}
-        working-directory: ZWRT
-        run: |
-          make package/open-app-filter-master/oaf/compile V=s 2>&1 | tee oaf-verbose.log || true
-
-      - name: Upload OAF verbose log
-        if: ${{ inputs.oaf_verbose }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: oaf-verbose-${{ github.run_number }}
-          path: |
-            ZWRT/oaf-verbose.log
-            ZWRT/deps-compile.log
-          if-no-files-found: ignore
-          retention-days: 7
-
-      - name: Build firmware (skip when oaf_verbose only)
-        if: ${{ !inputs.oaf_verbose }}
+      - name: Build firmware
         working-directory: ZWRT
         run: |
           set -o pipefail
@@ -151,7 +101,7 @@ jobs:
           ccache -s || true
 
       - name: Upload build log on failure
-        if: ${{ failure() && !inputs.oaf_verbose }}
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: build-log-${{ github.run_number }}
@@ -162,7 +112,7 @@ jobs:
           retention-days: 7
 
       - name: Collect images and build release notes
-        if: ${{ success() && !inputs.oaf_verbose }}
+        if: success()
         working-directory: ZWRT
         run: |
           mkdir -p ../out
@@ -180,7 +130,7 @@ jobs:
           ls -lh ../out
 
       - name: Upload artifacts
-        if: ${{ success() && !inputs.oaf_verbose }}
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: zwrt-f7005mv3-plus-${{ env.UPSTREAM_COMMIT }}
@@ -188,7 +138,7 @@ jobs:
           retention-days: 30
 
       - name: Publish release
-        if: ${{ success() && !inputs.oaf_verbose && github.event_name == 'workflow_dispatch' }}
+        if: ${{ success() && github.event_name == 'workflow_dispatch' }}
         run: |
           TAG="zwrt-f7005mv3-plus-${{ env.UPSTREAM_COMMIT }}-$(date -u +%Y%m%d)"
           gh release create "$TAG" out/* \
