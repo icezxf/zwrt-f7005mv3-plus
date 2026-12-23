@@ -108,11 +108,11 @@ jobs:
           ccache -M 3G
           echo "CCACHE_DIR=$GITHUB_WORKSPACE/.ccache" >> "$GITHUB_ENV"
 
-      - name: Build kernel/toolchain first (for OAF verbose mode)
+      - name: Build kernel/toolchain first (diagnostic only)
         if: ${{ inputs.oaf_verbose }}
         working-directory: ZWRT
         run: |
-          make -j"$(nproc)" target/compile 2>&1 | tee target-compile.log
+          make -j"$(nproc)" tools/compile toolchain/compile target/compile 2>&1 | tee deps-compile.log
 
       - name: Verbose OAF compile check
         if: ${{ inputs.oaf_verbose }}
@@ -125,7 +125,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: oaf-verbose-${{ github.run_number }}
-          path: ZWRT/oaf-verbose.log
+          path: |
+            ZWRT/oaf-verbose.log
+            ZWRT/deps-compile.log
           if-no-files-found: ignore
           retention-days: 7
 
