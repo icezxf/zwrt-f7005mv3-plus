@@ -76,11 +76,19 @@ jobs:
             rm -rf "ZWRT/package/$name/.git"
           done
           # Replace the old feed OAF (2026-04-20, fails on Linux 7.3) with
-          # the current destan19/OpenAppFilter master.
+          # the current destan19/OpenAppFilter master, and relax strict kernel
+          # warnings that Linux 7.3 treats as errors.
           rm -rf ZWRT/feeds/packages/net/open-app-filter
           rm -rf ZWRT/package/feeds/packages/open-app-filter
           git clone --depth 1 https://github.com/destan19/OpenAppFilter.git ZWRT/package/open-app-filter-master
           rm -rf ZWRT/package/open-app-filter-master/.git
+          python3 - <<'PY'
+          p = "ZWRT/package/open-app-filter-master/oaf/Makefile"
+          s = open(p, encoding="utf-8").read()
+          s = s.replace("KCFLAGS := -Wno-error=missing-prototypes", "KCFLAGS := -Wno-error -Wno-error=missing-prototypes")
+          open(p, "w", encoding="utf-8").write(s)
+          PY
+          grep -n 'KCFLAGS' ZWRT/package/open-app-filter-master/oaf/Makefile
 
       - name: Use .config
         run: |
@@ -104,6 +112,7 @@ jobs:
         run: |
           set -o pipefail
           ccache -z || true
+          # Keep full verbose log on OAF so any kernel compile error is visible.
           make -j"$(nproc)" 2>&1 | tee build.log
           ccache -s || true
 
