@@ -85,12 +85,13 @@ jobs:
           git clone --depth 1 https://github.com/destan19/OpenAppFilter.git ZWRT/package/open-app-filter-master
           rm -rf ZWRT/package/open-app-filter-master/.git
           python3 - <<'PY'
-          # Linux 7.3 no longer pulls in strncpy indirectly; OAF master misses <linux/string.h>.
-          p = "ZWRT/package/open-app-filter-master/oaf/src/fwx_main.c"
-          s = open(p, encoding="utf-8").read()
-          if "#include <linux/string.h>" not in s:
-              s = "#include <linux/string.h>\n" + s
-          open(p, "w", encoding="utf-8").write(s)
+          import glob
+          # Linux 7.3 no longer pulls in strncpy indirectly; OAF master misses <linux/string.h> in several .c files.
+          for p in glob.glob("ZWRT/package/open-app-filter-master/oaf/src/*.c"):
+              s = open(p, encoding="utf-8").read()
+              if "#include <linux/string.h>" not in s:
+                  s = "#include <linux/string.h>\n" + s
+              open(p, "w", encoding="utf-8").write(s)
           # Relax strict kernel warnings that Linux 7.3 treats as errors.
           p = "ZWRT/package/open-app-filter-master/oaf/Makefile"
           s = open(p, encoding="utf-8").read()
