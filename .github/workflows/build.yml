@@ -62,6 +62,12 @@ jobs:
           echo "UPSTREAM_COMMIT=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
           git log -1 --format='%h %ad %s' --date=iso
 
+      - name: Update and install feeds
+        working-directory: ZWRT
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
       - name: Inject custom packages
         run: |
           find packages -mindepth 1 -maxdepth 1 -type d -print0 | while IFS= read -r -d '' p; do
@@ -69,17 +75,12 @@ jobs:
             cp -a "$p" "ZWRT/package/$name"
             rm -rf "ZWRT/package/$name/.git"
           done
-          # Replace the old feed OAF (2026-04-20) with the current upstream master
-          # (2026-12-02) which targets newer kernels; remove the feed copy first.
+          # Replace the old feed OAF (2026-04-20, fails on Linux 7.3) with
+          # the current destan19/OpenAppFilter master.
           rm -rf ZWRT/feeds/packages/net/open-app-filter
+          rm -rf ZWRT/package/feeds/packages/open-app-filter
           git clone --depth 1 https://github.com/destan19/OpenAppFilter.git ZWRT/package/open-app-filter-master
           rm -rf ZWRT/package/open-app-filter-master/.git
-
-      - name: Update and install feeds
-        working-directory: ZWRT
-        run: |
-          ./scripts/feeds update -a
-          ./scripts/feeds install -a
 
       - name: Use .config
         run: |
