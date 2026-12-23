@@ -9,9 +9,11 @@ KEY_PACKAGES = [
     "luci-app-prism", "luci-app-flowproxy", "mcfast", "luci-app-lumen",
     "luci-app-zmesh", "zmeshd", "zmeshd-ir", "zmesh-ctl",
     "luci-app-zte-audit", "zte-audit",
+    # ZTE NPU Hardware SQM
+    "luci-app-zte-sqm", "sqm-npu-policy", "npu-qos",
     # Extra
     "openlist", "luci-app-openlist", "luci-app-wol", "luci-i18n-wol-zh-cn",
-    "easytier", "luci-app-easytier", "kmod-oaf", "appfilter", "luci-app-oaf",
+    "easytier", "luci-app-easytier",
 ]
 
 
