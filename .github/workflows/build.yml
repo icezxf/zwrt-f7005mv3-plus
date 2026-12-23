@@ -59,14 +59,17 @@ jobs:
 
       - name: Inject custom packages
         run: |
-          # Add any extra package repo here, e.g.:
-          # git clone --depth 1 https://github.com/EasyTier/luci-app-easytier.git ZWRT/package/easytier-upstream
-          # git clone --depth 1 https://github.com/xxx/yyy.git ZWRT/package/yyy
           find packages -mindepth 1 -maxdepth 1 -type d -print0 | while IFS= read -r -d '' p; do
             name="$(basename "$p")"
             cp -a "$p" "ZWRT/package/$name"
             rm -rf "ZWRT/package/$name/.git"
           done
+
+      - name: Update and install feeds
+        working-directory: ZWRT
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
 
       - name: Use .config
         run: |
