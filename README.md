@@ -1,25 +1,23 @@
 # ZWRT F7005MV3 Plus
 
-基于上游 [`fxfall/ZWRT`](https://github.com/fxfall/ZWRT) 的 **ZTE ZXHN F7005MV3** 自动构建仓库。
+按 [fxfall/ZWRT#269](https://github.com/fxfall/ZWRT/issues/269) 的标准轻量构建仓库，专用于 **ZTE ZXHN F7005MV3**（`zte_f7005mv3`）。
 
-- `.config`：完整的构建配置（机型 + NARIO520 full 13 包 + OpenList + WOL + EasyTier）
-- `packages/`：额外注入的第三方包源码（当前含 EasyTier 官方仓库的 `easytier` / `luci-app-easytier` / `easytier-noweb` 三个 Makefile）；以后要加包，直接把包目录放到 `packages/` 下，并在 `.config` 打开对应 `CONFIG_PACKAGE_*`
-- `.github/workflows/build.yml`：每次构建拉最新上游 `fxfall/ZWRT`，注入 `packages/`，用 `.config` 编译，收集全部镜像
+```text
+├── configs/my.config                  # 机型与插件配置
+└── .github/workflows/build-zwrt.yml   # GitHub Actions 自动编译 + ccache/dl 缓存 + Release 发布
+```
 
-## 用法
+## 使用
 
-GitHub Actions → **Build ZWRT F7005MV3 Plus** → Run workflow：
-- `upstream_ref`：默认 `next`
-- `upstream_sha`：可选，锁定某个上游提交
-- `runner`：默认 `ubuntu-24.04-arm`（原生 ARM64 runner，非 x86 交叉编译）
+Actions → **Build ZWRT Firmware** → Run workflow：
+- `config_file`：默认 `configs/my.config`
+- `enable_ccache`：默认开启 `ccache + dl` 缓存（首次建缓存，后续 15–25 分钟）
+- `all_kmods`：可选，同时打包全部 kmod 模块用于自建软件源
 
-## 产出
+## 包含插件
 
-- `*squashfs-sysupgrade*.bin`（网页/命令行升级）
-- `*initramfs*.itb`（TTL/TFTP 内存引导救砖）
-- `*.manifest`、`profiles.json`、`config.full`、`SHA256SUMS.txt`
+full 13 包 + ZTE SQM + fwupdate + OpenList + WOL + EasyTier（EasyTier 由工作流的 `Add custom feeds / plugins` 步骤克隆 `EasyTier/luci-app-easytier` 到 `package/custom/`）。
 
-## 提醒
+## 在线升级
 
-- 刷机前阅读上游 [`docs/README.md`](https://github.com/fxfall/ZWRT/blob/next/docs/README.md) 的分区红线，并做好原厂全分区备份。
-- EasyTier 的 `Makefile` 在构建时下载官方 aarch64 预编译二进制（不编译 Rust），其 musl 兼容性和实机运行未验证。
+配置中已启用 `luci-app-fwupdate`，将升级插件的目标仓库改为 `icezxf/zwrt-f7005mv3-plus` 即可在 LuCI 中检测并升级本仓库 Release。
