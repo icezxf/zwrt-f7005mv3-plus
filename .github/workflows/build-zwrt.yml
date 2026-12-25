@@ -73,10 +73,10 @@ jobs:
           path: |
             zwrt/.ccache
             zwrt/dl
-          key: zwrt-ccache-${{ hashFiles('configs/**') }}-${{ github.run_id }}
+          key: zwrt-plus-v2-ccache-${{ hashFiles('configs/**') }}-${{ github.run_id }}
           restore-keys: |
-            zwrt-ccache-${{ hashFiles('configs/**') }}-
-            zwrt-ccache-
+            zwrt-plus-v2-ccache-${{ hashFiles('configs/**') }}-
+            zwrt-plus-v2-ccache-
 
       - name: Add custom feeds / plugins (optional)
         working-directory: zwrt
@@ -122,7 +122,9 @@ jobs:
         working-directory: zwrt
         run: |
           make download -j$(nproc)
-          find dl -size -1024c -exec rm -f {} \;
+          # 只清理 dl 顶层的小损坏下载文件；不要碰 dl/go-mod-cache，
+          # 里面大量 <1KB 的 Go 内部包源码文件是小文件，删掉会破坏 Go 模块缓存。
+          find dl -maxdepth 1 -type f -size -1024c -delete
 
       - name: Build firmware
         working-directory: zwrt
