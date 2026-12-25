@@ -87,16 +87,20 @@ jobs:
           # 【方式 B】直接克隆单个第三方插件仓库到 package/custom/
           mkdir -p package/custom
           git clone --depth=1 https://github.com/EasyTier/luci-app-easytier.git package/custom/luci-app-easytier
-
-          # OpenList 4.2.7 依赖需要 Go 1.27（feed 默认 1.26 会编译失败）
-          sed -i 's/^GO_DEFAULT_VERSION:=1.26$/GO_DEFAULT_VERSION:=1.27/' feeds/packages/lang/golang/golang-values.mk
-          grep '^GO_DEFAULT_VERSION' feeds/packages/lang/golang/golang-values.mk
+          true
 
       - name: Update & install feeds
         working-directory: zwrt
         run: |
           ./scripts/feeds update -a
           ./scripts/feeds install -a
+
+      - name: Use Go 1.27 for OpenList 4.2.7
+        working-directory: zwrt
+        run: |
+          # OpenList 4.2.7 依赖需要 Go 1.27（feed 默认 1.26 会编译失败）
+          sed -i 's/^GO_DEFAULT_VERSION:=1.26$/GO_DEFAULT_VERSION:=1.27/' feeds/packages/lang/golang/golang-values.mk
+          grep '^GO_DEFAULT_VERSION' feeds/packages/lang/golang/golang-values.mk
 
       - name: Apply .config
         env:
