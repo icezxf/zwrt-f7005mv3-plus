@@ -15,6 +15,14 @@ on:
         description: 'Runner label (default ubuntu-24.04-arm native ARM64)'
         required: false
         default: 'ubuntu-24.04-arm'
+      enable_ccache:
+        description: 'Enable ccache + dl cache (issue #269)'
+        type: boolean
+        default: true
+      all_kmods:
+        description: 'Also build all kmod modules for a custom kmod repo (issue #269)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -24,6 +32,10 @@ jobs:
     runs-on: ${{ inputs.runner || 'ubuntu-24.04-arm' }}
     timeout-minutes: 355
     env:
+      # issue #269: content hash avoids toolchain mtime invalidating ccache
+      CCACHE_COMPILERCHECK: content
+      CCACHE_SLOPPINESS: file_macro,locale,time_macros
+      CCACHE_MAXSIZE: 4G
       UPSTREAM: fxfall/ZWRT
       UPSTREAM_REF: ${{ inputs.upstream_ref || 'next' }}
       UPSTREAM_SHA: ${{ inputs.upstream_sha }}
@@ -33,17 +45,23 @@ jobs:
       - name: Checkout build repo
         uses: actions/checkout@v4
 
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost
+          df -h
+
       - name: Install build dependencies
         run: |
-          sudo apt-get update
+          sudo apt-get update -y
           sudo apt-get install -y \
-            build-essential clang llvm lld dwarves \
-            flex bison g++ gawk \
-            gettext git libncurses-dev libssl-dev python3 python3-setuptools \
-            rsync unzip zlib1g-dev file wget curl \
-            ca-certificates subversion libelf-dev swig time patch \
-            autoconf automake autopoint bzip2 libtool pkg-config libzstd-dev \
-            cpio device-tree-compiler lzma xz-utils ccache
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler file flex gawk gettext \
+            git gperf haveged help2man intltool libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev \
+            libmpc-dev libmpfr-dev libncurses-dev libpython3-dev libreadline-dev \
+            libssl-dev libtool libyaml-dev lld llvm ninja-build p7zip p7zip-full patch \
+            pkgconf python3 python3-pip python3-ply python3-docutils python3-pyelftools \
+            qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo time \
+            uglifyjs upx-ucl unzip wget xmlto xsltproc xxd zlib1g-dev zstd
 
       - name: Set up Go 1.27.4 (external bootstrap for ARM64)
         uses: actions/setup-go@v5
@@ -60,7 +78,21 @@ jobs:
           fi
           cd ZWRT
           echo "UPSTREAM_COMMIT=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+          echo "TAG_DATE=$(TZ='Asia/Shanghai' date +'%Y%m%d')" >> "$GITHUB_ENV"
           git log -1 --format='%h %ad %s' --date=iso
+
+      # issue #269: restore cache AFTER clone so ZWRT/ is not empty
+      - name: Restore ccache & dl cache
+        if: ${{ inputs.enable_ccache }}
+        uses: actions/cache@v4
+        with:
+          path: |
+            ZWRT/.ccache
+            ZWRT/dl
+          key: zwrt-plus-ccache-${{ hashFiles('.config') }}-${{ github.run_id }}
+          restore-keys: |
+            zwrt-plus-ccache-${{ hashFiles('.config') }}-
+            zwrt-plus-ccache-
 
       - name: Update and install feeds
         working-directory: ZWRT
@@ -76,29 +108,40 @@ jobs:
             rm -rf "ZWRT/package/$name/.git"
           done
 
-      - name: Use .config
+      - name: Apply .config
         run: |
           cp .config ZWRT/.config
           cd ZWRT
           GOROOT="$(go env GOROOT)"
           echo "CONFIG_GOLANG_EXTERNAL_BOOTSTRAP_ROOT=\"$GOROOT\"" >> .config
+          if [ "${{ inputs.enable_ccache }}" = "true" ]; then
+            printf '\nCONFIG_DEVEL=y\nCONFIG_CCACHE=y\n' >> .config
+          fi
+          if [ "${{ inputs.all_kmods }}" = "true" ]; then
+            echo "CONFIG_ALL_KMODS=y" >> .config
+          fi
           make defconfig 2>&1 | tee defconfig.log
           echo "=== Key symbols ==="
-          grep -E '^CONFIG_(TARGET_zte_zx279133_DEVICE|DEVEL|CCACHE|BPF_TOOLCHAIN_HOST|TARGET_ROOTFS_INITRAMFS|GOLANG_|PACKAGE_(openlist|luci-app-openlist|luci-app-wol|easytier|luci-app-easytier|mcfast|luci-app-prism|luci-app-flowproxy|luci-app-zte-sqm|sqm-npu-policy|luci-app-zte-audit|zte-audit))' .config | sort
+          grep -E '^CONFIG_(TARGET_zte_zx279133_DEVICE|DEVEL|CCACHE|BPF_TOOLCHAIN_HOST|TARGET_ROOTFS_INITRAMFS|GOLANG_|PACKAGE_(openlist|luci-app-openlist|luci-app-wol|easytier|luci-app-easytier|mcfast|luci-app-prism|luci-app-flowproxy|luci-app-zte-sqm|sqm-npu-policy|fwupdate|luci-app-fwupdate|luci-app-zte-audit|zte-audit))' .config | sort
 
-      - name: Configure ccache
+      - name: Download sources
+        working-directory: ZWRT
         run: |
-          mkdir -p "$GITHUB_WORKSPACE/.ccache"
-          ccache -M 3G
-          echo "CCACHE_DIR=$GITHUB_WORKSPACE/.ccache" >> "$GITHUB_ENV"
+          make download -j"$(nproc)"
+          find dl -size -1024c -exec rm -f {} \;
 
       - name: Build firmware
         working-directory: ZWRT
         run: |
           set -o pipefail
-          ccache -z || true
-          make -j"$(nproc)" 2>&1 | tee build.log
-          ccache -s || true
+          if [ "${{ inputs.enable_ccache }}" = "true" ]; then
+            CCACHE_DIR="$PWD/.ccache" ccache -z || true
+          fi
+          make -j"$(nproc)" 2>&1 | tee build.log || make -j1 V=s 2>&1 | tee -a build.log
+          if [ "${{ inputs.enable_ccache }}" = "true" ]; then
+            echo "===== ccache 命中率统计 ====="
+            CCACHE_DIR="$PWD/.ccache" ccache -s || true
+          fi
 
       - name: Upload build log on failure
         if: failure()
@@ -111,7 +154,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Collect images and build release notes
+      - name: Collect images, release notes and optional kmods
         if: success()
         working-directory: ZWRT
         run: |
@@ -126,6 +169,9 @@ jobs:
             --manifest "$MAN" \
             --upstream "$UPSTREAM@${{ env.UPSTREAM_COMMIT }}" \
             --out ../out/RELEASE_NOTES.md
+          if [ "${{ inputs.all_kmods }}" = "true" ] && [ -d bin/targets/zte/zx279133/packages ]; then
+            tar -C bin/targets/zte/zx279133 -cf - packages | zstd -T0 -9 -o ../out/zwrt-kmods-packages.tar.zst
+          fi
           (cd ../out && sha256sum * > SHA256SUMS.txt)
           ls -lh ../out
 
@@ -140,7 +186,7 @@ jobs:
       - name: Publish release
         if: ${{ success() && github.event_name == 'workflow_dispatch' }}
         run: |
-          TAG="zwrt-f7005mv3-plus-${{ env.UPSTREAM_COMMIT }}-$(date -u +%Y%m%d)"
+          TAG="zwrt-f7005mv3-plus-${{ env.UPSTREAM_COMMIT }}-${{ env.TAG_DATE }}"
           gh release create "$TAG" out/* \
             --title "ZWRT F7005MV3 Plus ($UPSTREAM_COMMIT)" \
             --notes-file out/RELEASE_NOTES.md
