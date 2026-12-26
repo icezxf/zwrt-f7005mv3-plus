@@ -140,19 +140,24 @@ jobs:
           sed -i 's/^GO_DEFAULT_VERSION:=1.26$/GO_DEFAULT_VERSION:=1.27/' feeds/packages/lang/golang/golang-values.mk
           grep '^GO_DEFAULT_VERSION' feeds/packages/lang/golang/golang-values.mk
 
-      - name: Apply FlowProxy LAN picker fix (upstream PR pending)
+      - name: Apply FlowProxy LAN picker fix (upstream PR #622 pending)
         working-directory: zwrt
         run: |
-          # 修复「名单」页 Quick LAN device import：
+          # 上游 PR #622：修复 Lists 页快捷导入目标与表单覆盖：
           # 1) 按 lan_filter_mode 选择目标名单（白名单 -> @proxy_src_mac）
-          # 2) 去掉 Add Selected 后的 location.reload()，避免未保存的 UCI 草稿丢失
+          # 2) 去掉 Add Selected 后的立即 location.reload()
+          # 3) 写 UCI 草稿后 m.load()+renderContents 同步 DynamicList 控件，防止 Save & Apply 覆盖为空
           python3 - <<'PY'
           p = "package/fxfall/luci-app-flowproxy/htdocs/luci-static/resources/view/flowproxy/flowproxy.js"
           s = open(p, encoding="utf-8").read()
-          old = "return self.openLanHostPicker(m, 'no_proxy_src_mac:mac', function() { location.reload(); });"
-          new = "var cm = s.formvalue('global', 'lan_filter_mode') || uci.get('flowproxy', 'global', 'lan_filter_mode');\n            return self.openLanHostPicker(m, (cm === 'whitelist') ? 'proxy_src_mac:mac' : 'no_proxy_src_mac:mac');"
-          assert old in s, "FlowProxy picker patch target not found"
-          s = s.replace(old, new, 1)
+          old1 = "return self.openLanHostPicker(m, 'no_proxy_src_mac:mac', function() { location.reload(); });"
+          new1 = "var cm = s.formvalue('global', 'lan_filter_mode') || uci.get('flowproxy', 'global', 'lan_filter_mode');\n            return self.openLanHostPicker(m, (cm === 'whitelist') ? 'proxy_src_mac:mac' : 'no_proxy_src_mac:mac');"
+          assert old1 in s, "FlowProxy picker target patch not found"
+          s = s.replace(old1, new1, 1)
+          old2 = "ui.hideModal();if(added>0){ui.addTimeLimitedNotification(null,E('p',_('Added %d device entries to @%s. Click \"Save & Apply\" to activate.').format(added,setName)),3500,'notice');if(typeof onDone==='function')onDone();}}},_('Add Selected')"
+          new2 = "if(added>0){ui.addTimeLimitedNotification(null,E('p',_('Added %d device entries to @%s. Click \"Save & Apply\" to activate.').format(added,setName)),3500,'notice');map.load().then(function(){map.renderContents();ui.hideModal();if(typeof onDone==='function')onDone();});}else{ui.hideModal();}}},_('Add Selected')"
+          assert old2 in s, "FlowProxy picker form sync patch not found"
+          s = s.replace(old2, new2, 1)
           open(p, "w", encoding="utf-8").write(s)
           PY
           grep -n -A4 "_lists_lan_picker" package/fxfall/luci-app-flowproxy/htdocs/luci-static/resources/view/flowproxy/flowproxy.js
