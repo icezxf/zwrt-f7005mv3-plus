@@ -30,7 +30,6 @@ jobs:
     outputs:
       sha: ${{ steps.resolve.outputs.sha }}
       tag: ${{ steps.resolve.outputs.tag }}
-      rev: ${{ steps.resolve.outputs.rev }}
       should_build: ${{ steps.resolve.outputs.should_build }}
     steps:
       - name: Resolve upstream commit
@@ -41,16 +40,9 @@ jobs:
           SHA=$(git ls-remote https://github.com/fxfall/ZWRT.git refs/heads/next | awk '{print substr($1,1,7)}')
           DATE=$(TZ='Asia/Shanghai' date +'%Y%m%d')
           TAG="zwrt-${DATE}-${SHA}"
-          # fwupdate 资产名需以 -r<提交数>-<sha>.bin 结尾，用于比较版本新旧。
-          # 通过 commits API Link 头的 rel="last" 获取上游 next 分支提交数。
-          REV=$(curl -sSI -H "Authorization: Bearer $GH_TOKEN" \
-            "https://api.github.com/repos/fxfall/ZWRT/commits?sha=next&per_page=1" \
-            | grep -i '^link:' | grep -o 'page=[0-9]*>; rel="last"' | grep -o '[0-9]*' | head -1)
-          if [ -z "$REV" ]; then REV=$(date +%Y%m%d%H); fi
           echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "rev=${REV}" >> "$GITHUB_OUTPUT"
-          echo "上游 next: ${SHA}, rev=${REV}, 目标 tag: ${TAG}"
+          echo "上游 next: ${SHA}, 目标 tag: ${TAG}"
           if [ "${{ github.event_name }}" = "schedule" ]; then
             EXISTING=$(gh api "repos/${{ github.repository }}/releases?per_page=50" \
               --jq ".[] | select(.tag_name | contains(\"${SHA}\")) | .tag_name" | head -n1)
@@ -77,7 +69,6 @@ jobs:
       CCACHE_MAXSIZE: 4G
       UPSTREAM_SHA: ${{ needs.check.outputs.sha }}
       BUILD_TAG: ${{ needs.check.outputs.tag }}
-      BUILD_REV: ${{ needs.check.outputs.rev }}
 
     steps:
       - name: Checkout config repo
@@ -149,7 +140,7 @@ jobs:
           sed -i 's/^GO_DEFAULT_VERSION:=1.26$/GO_DEFAULT_VERSION:=1.27/' feeds/packages/lang/golang/golang-values.mk
           grep '^GO_DEFAULT_VERSION' feeds/packages/lang/golang/golang-values.mk
 
-      - name: Apply FlowProxy LAN picker fix (upstream PR #622 pending)
+      - name: Apply FlowProxy LAN picker fix (upstream PR pending)
         working-directory: zwrt
         run: |
           # 修复「名单」页 Quick LAN device import：
@@ -210,11 +201,6 @@ jobs:
         run: |
           mkdir -p release
           find zwrt/bin/targets/zte/zx279133 -maxdepth 1 -type f -exec cp -v {} release/ \;
-          # fwupdate 需要文件名以 -r<num>-<sha>.bin 结尾（含设备型号与 SHA-256 digest）
-          for f in release/zwrt-zte-zx279133-zte_f7005mv3-*squashfs-sysupgrade*.bin; do
-            [ -e "$f" ] || continue
-            cp -v "$f" "release/zwrt-zte-zx279133-zte_f7005mv3-r${BUILD_REV}-${UPSTREAM_SHA}.bin"
-          done
           if [ "${ALL_KMODS}" = "true" ] && [ -d zwrt/bin/targets/zte/zx279133/packages ]; then
             tar -C zwrt/bin/targets/zte/zx279133 -cf - packages | zstd -T0 -9 -o release/zwrt-kmods-packages.tar.zst
           fi
@@ -228,5 +214,4 @@ jobs:
           body: |
             - Source: `fxfall/ZWRT@next` (`${{ env.UPSTREAM_SHA }}`)
             - Config: `${{ inputs.config_file || 'configs/my.config' }}`
-            - fwupdate revision: `r${{ env.BUILD_REV }}-${{ env.UPSTREAM_SHA }}`
           files: release/*
