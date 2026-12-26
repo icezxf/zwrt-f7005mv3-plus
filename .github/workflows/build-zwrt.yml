@@ -15,7 +15,7 @@ on:
         description: "同时编译全部 kmod 模块并打包（适合自建 kmod 源）"
         type: boolean
         default: false
-  # 每天早上 08:00（北京时间）= UTC 00:00 自动同步 fxfall/ZWRT 最新代码并发布
+  # 每天早上 08:00（北京时间）= UTC 00:00 检查上游并自动编译
   schedule:
     - cron: "0 0 * * *"
 
@@ -23,7 +23,42 @@ permissions:
   contents: write
 
 jobs:
+  check:
+    name: Check upstream commit
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      should_build: ${{ steps.resolve.outputs.should_build }}
+    steps:
+      - name: Resolve upstream commit
+        id: resolve
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          SHA=$(git ls-remote https://github.com/fxfall/ZWRT.git refs/heads/next | awk '{print substr($1,1,7)}')
+          DATE=$(TZ='Asia/Shanghai' date +'%Y%m%d')
+          TAG="zwrt-${DATE}-${SHA}"
+          echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "上游 next: ${SHA}, 目标 tag: ${TAG}"
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            EXISTING=$(gh api "repos/${{ github.repository }}/releases?per_page=50" \
+              --jq ".[] | select(.tag_name | contains(\"${SHA}\")) | .tag_name" | head -n1)
+            if [ -n "$EXISTING" ]; then
+              echo "已存在相同上游提交的 Release (${EXISTING})，跳过本次构建"
+              echo "should_build=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "should_build=true" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
+    needs: check
+    if: needs.check.outputs.should_build == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 240
     env:
@@ -32,6 +67,8 @@ jobs:
       CCACHE_SLOPPINESS: file_macro,locale,time_macros
       # 限制 ccache 容量上限，避免超出 GitHub 仓库免费 10 GB 缓存总额
       CCACHE_MAXSIZE: 4G
+      UPSTREAM_SHA: ${{ needs.check.outputs.sha }}
+      BUILD_TAG: ${{ needs.check.outputs.tag }}
 
     steps:
       - name: Checkout config repo
@@ -56,14 +93,15 @@ jobs:
             qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo time \
             uglifyjs upx-ucl unzip wget xmlto xsltproc xxd zlib1g-dev zstd
 
-      - name: Clone fxfall/ZWRT (next)
-        id: zwrt
+      - name: Clone fxfall/ZWRT (next @ ${{ env.UPSTREAM_SHA }})
         run: |
           git clone --depth=1 -b next https://github.com/fxfall/ZWRT.git zwrt
-          SHA=$(git -C zwrt rev-parse --short HEAD)
-          DATE=$(TZ='Asia/Shanghai' date +'%Y%m%d')
-          echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
-          echo "tag=zwrt-${DATE}-${SHA}" >> "$GITHUB_OUTPUT"
+          cd zwrt
+          if [ "$(git rev-parse --short HEAD)" != "$UPSTREAM_SHA" ]; then
+            git fetch --depth=1 origin "$UPSTREAM_SHA"
+            git checkout -q FETCH_HEAD
+          fi
+          git log -1 --format='%h %ad %s' --date=iso
 
       # 必须在 git clone 之后恢复缓存，否则非空 zwrt/ 目录会导致 git clone 失败
       - name: Restore ccache & dl cache
@@ -154,9 +192,9 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.zwrt.outputs.tag }}
-          name: "ZWRT ${{ steps.zwrt.outputs.tag }}"
+          tag_name: ${{ env.BUILD_TAG }}
+          name: "ZWRT ${{ env.BUILD_TAG }}"
           body: |
-            - Source: `fxfall/ZWRT@next` (`${{ steps.zwrt.outputs.sha }}`)
+            - Source: `fxfall/ZWRT@next` (`${{ env.UPSTREAM_SHA }}`)
             - Config: `${{ inputs.config_file || 'configs/my.config' }}`
           files: release/*
