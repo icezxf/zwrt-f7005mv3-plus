@@ -140,46 +140,6 @@ jobs:
           sed -i 's/^GO_DEFAULT_VERSION:=1.26$/GO_DEFAULT_VERSION:=1.27/' feeds/packages/lang/golang/golang-values.mk
           grep '^GO_DEFAULT_VERSION' feeds/packages/lang/golang/golang-values.mk
 
-      - name: Apply FlowProxy LAN picker fix (upstream PR #622 pending)
-        working-directory: zwrt
-        run: |
-          # 上游 PR #622：修复 Lists 页快捷导入：
-          # 1) 按 lan_filter_mode 选择目标名单（白名单 -> @proxy_src_mac）
-          # 2) 去掉 Add Selected 后的 location.reload()
-          # 3) 写 UCI 草稿后同步对应 DynamicList 控件，避免 Save & Apply 覆盖为空
-          python3 - <<'PY'
-          p = "package/fxfall/luci-app-flowproxy/htdocs/luci-static/resources/view/flowproxy/flowproxy.js"
-          s = open(p, encoding="utf-8").read()
-
-          patches = [
-              (
-                  "LAN picker target",
-                  "return self.openLanHostPicker(m, 'no_proxy_src_mac:mac', function() { location.reload(); });",
-                  "var cm = s.formvalue('global', 'lan_filter_mode') || uci.get('flowproxy', 'global', 'lan_filter_mode');\n            return self.openLanHostPicker(m, (cm === 'whitelist') ? 'proxy_src_mac:mac' : 'no_proxy_src_mac:mac');",
-              ),
-              (
-                  "DynamicList sync",
-                  "                        uci.set('flowproxy', setName, 'elements', next);\n                    }\n",
-                  "                        uci.set('flowproxy', setName, 'elements', next);\n                        var el = document.getElementById('cbid.flowproxy.' + setName + '.elements');\n                        if (el) dom.callClassMethod(el, 'setValue', next);\n                    }\n",
-              ),
-          ]
-
-          changed = False
-          for name, old, new in patches:
-              if old in s:
-                  s = s.replace(old, new, 1)
-                  changed = True
-                  print(f"applied: {name}")
-              elif new in s:
-                  print(f"already present: {name}")
-              else:
-                  print(f"::warning title=FlowProxy patch skipped::{name} pattern not found; upstream code changed")
-
-          if changed:
-              open(p, "w", encoding="utf-8").write(s)
-          PY
-          node --check package/fxfall/luci-app-flowproxy/htdocs/luci-static/resources/view/flowproxy/flowproxy.js
-
       - name: Apply .config
         env:
           CONFIG_FILE: ${{ inputs.config_file || 'configs/my.config' }}
